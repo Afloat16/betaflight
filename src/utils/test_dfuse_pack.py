@@ -154,5 +154,61 @@ class TestSRecordPacking(unittest.TestCase):
                 self.assertEqual(struct.unpack_from("<II1s", output.read_bytes(), 285), (0, 1, b"a"))
 
 
+class TestImageAddressBounds(unittest.TestCase):
+    def pack_binary(self, directory, address, payload):
+        source = Path(directory) / "input.bin"
+        source.write_bytes(payload)
+        output = Path(directory) / "output.dfu"
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("dfuse-pack.py")),
+             "-b", f"{address}:{source}", str(output)], capture_output=True,
+        )
+        return result, output
+
+    def test_rejects_binary_addresses_without_wrapping_or_replacing_output(self):
+        for address in [-1, 0x100000000]:
+            with self.subTest(address=address), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output.dfu"
+                output.write_bytes(b"previous image")
+                result, output = self.pack_binary(directory, address, b"x")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"32-bit", result.stderr)
+                self.assertEqual(output.read_bytes(), b"previous image")
+
+    def test_binary_payload_at_the_last_address(self):
+        for payload in [b"x", b"xy"]:
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as directory:
+                result, output = self.pack_binary(directory, 0xffffffff, payload)
+                if len(payload) == 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(struct.unpack_from("<IIB", output.read_bytes(), 285),
+                                     (0xffffffff, 1, ord("x")))
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"32-bit", result.stderr)
+                    self.assertFalse(output.exists())
+
+    def test_ihex_payload_at_the_last_address(self):
+        for payload in [b"x", b"xy"]:
+            with self.subTest(payload=payload), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "input.hex"
+                record_bytes = bytes([len(payload), 0xff, 0xff, 0]) + payload
+                data_record = ":" + (record_bytes + bytes([-sum(record_bytes) & 255])).hex()
+                source.write_text(":02000004FFFFFC\n" + data_record + "\n:00000001FF\n")
+                output = Path(directory) / "output.dfu"
+                result = subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("dfuse-pack.py")),
+                     "-i", str(source), str(output)], capture_output=True,
+                )
+                if len(payload) == 1:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(struct.unpack_from("<IIB", output.read_bytes(), 285),
+                                     (0xffffffff, 1, ord("x")))
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"32-bit", result.stderr)
+                    self.assertFalse(output.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
