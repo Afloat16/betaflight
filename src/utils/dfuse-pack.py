@@ -31,7 +31,7 @@ def parse(file,dump_images=False):
   print('File: "%s"' % file)
   with open(file,'rb') as source:
     data = memoryview(source.read())
-  if len(data) < 27:
+  if len(data) < struct.calcsize('<5sBIB') + struct.calcsize('<4H3sBI'):
     raise ValueError("Truncated DfuSe file")
   crc = compute_crc(data[:-4])
   suffix = named(struct.unpack('<4H3sBI',data[-16:]),'device product vendor dfu ufd len crc')
